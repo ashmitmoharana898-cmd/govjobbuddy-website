@@ -1,0 +1,214 @@
+// Prisma Schema for GovJobBuddy Production (PostgreSQL / Supabase)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// CORE GOVERNMENT OPPORTUNITY SCHEMAS
+// ==========================================
+
+model Opportunity {
+  id                     String   @id
+  slug                   String   @unique
+  title                  String
+  organization           String
+  department             String?
+  government_level       String   // Central, State, PSU, Autonomous Body, Defense/Paramilitary
+  state                  String?
+  location               String
+  category_tier          String   // Group A, Group B, Group C
+  vacancies_count        Int
+  vacancies_breakdown    Json?    // { "UR": 40, "OBC": 27, "SC": 15, "ST": 7, "EWS": 10 }
+  pay_level              String
+  salary_range           String
+  application_start_date String
+  application_deadline   String
+  exam_date              String?
+  days_remaining         Int
+  status                 String   // Applications Open, Deadline Approaching, Closed, etc.
+  visibility             String   // High, Medium, Low
+  is_hidden_gem          Boolean  @default(false)
+  hidden_gem_rationale   String?  @db.Text
+  language_accessibility String   // English/Hindi Accessible, Regional Language Required
+  sources                Json     // [{ source_name, url, source_type }]
+  last_verified_at       String
+  verification_status    String   @default("Verified")
+  recurrence_cycle       String   @default("Every Year (Annual)")
+  next_expected_cycle    String?
+  cycle_frequency        String?
+  sector                 String?
+  aliases                String?
+
+  // Relations (1-to-1)
+  eligibility            EligibilityCriteria?
+  exam_structure         ExamStructure?
+  cutoffs                CutoffRecord?
+  prep_dossier           PreparationDossier?
+
+  // Relations (1-to-many)
+  notifications          Notification[]
+  bookmarks              Bookmark[]
+  prep_progress          PrepProgress[]
+
+  @@index([organization])
+  @@index([government_level])
+  @@index([category_tier])
+  @@index([status])
+  @@index([visibility])
+  @@index([is_hidden_gem])
+  @@index([sector])
+  @@index([application_deadline])
+  @@map("opportunities")
+}
+
+model EligibilityCriteria {
+  id                        Int         @id @default(autoincrement())
+  opportunity_id            String      @unique
+  min_age                   Int
+  max_age                   Int
+  age_relaxation_rules      Json?       // { "OBC": 3, "SC_ST": 5, "PwD": 10 }
+  education_level           String      // 10th Pass, 12th Pass, Diploma, Graduate, Postgraduate, PhD
+  degrees_accepted          Json        // ["Any Bachelor's Degree", "B.Tech"]
+  min_percentage_required   Float?
+  experience_required_years Float       @default(0.0)
+  nationality_requirements  String      @default("Citizen of India")
+  special_requirements      Json?
+
+  opportunity               Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@map("eligibility_criteria")
+}
+
+model ExamStructure {
+  id             Int         @id @default(autoincrement())
+  opportunity_id String      @unique
+  stages         Json        // [{ stage_name, subjects, marks, duration }]
+  total_marks    Int?
+  negative_marking String
+  mode           String      // CBT, Pen & Paper, Hybrid
+  language_modes Json        // ["English", "Hindi"]
+
+  opportunity    Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@map("exam_structures")
+}
+
+model CutoffRecord {
+  id                 Int         @id @default(autoincrement())
+  opportunity_id     String      @unique
+  historical_cutoffs Json        // [{ year, stage, category_scores, official_source_url }]
+  expected_cutoff    Json        // { label, estimated_range, rationale, factors_considered }
+
+  opportunity        Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@map("cutoffs")
+}
+
+model PreparationDossier {
+  id              Int         @id @default(autoincrement())
+  opportunity_id  String      @unique
+  syllabus_tree   Json        // Hierarchical Stage -> Paper -> Subject -> Topic -> Subtopics
+  pyq_collection  Json        // [{ year, paper_name, download_url, source }]
+  ranked_resources Json       // { best_overall, best_free, best_youtube, best_book, best_mock }
+
+  opportunity     Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@map("preparation_dossiers")
+}
+
+model Notification {
+  id                String       @id
+  opportunity_id    String?
+  opportunity_title String?
+  title             String
+  message           String       @db.Text
+  alert_type        String       // Deadline, New Vacancy, Hidden Gem, Verification
+  priority          String       @default("Normal")
+  created_at        String
+  is_read           Boolean      @default(false)
+
+  opportunity       Opportunity? @relation(fields: [opportunity_id], references: [id], onDelete: SetNull)
+
+  @@index([opportunity_id])
+  @@index([alert_type])
+  @@map("notifications")
+}
+
+// ==========================================
+// CANDIDATE AUTHENTICATION & USER STATE
+// ==========================================
+
+model User {
+  id            String         @id @default(uuid())
+  phone         String?        @unique
+  email         String?        @unique
+  name          String?
+  avatar        String?
+  password_hash String?
+  auth_method   String         @default("phone") // phone, google, email
+  google_id     String?        @unique
+  created_at    DateTime       @default(now())
+  updated_at    DateTime       @updatedAt
+
+  profile       UserProfile?
+  bookmarks     Bookmark[]
+  prep_progress PrepProgress[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id                       String   @id @default(uuid())
+  user_id                  String   @unique
+  age                      Int
+  education_level          String   // 10th Pass, 12th Pass, Diploma, Graduate, Postgraduate, PhD
+  degree                   String
+  category                 String   @default("General/UR")
+  home_state               String?  @default("All India")
+  preferred_states         Json?    // ["Maharashtra", "Delhi", "All India"]
+  willing_to_relocate      Boolean  @default(true)
+  preferred_category_tiers Json?    // ["Group A", "Group B"]
+  min_salary               Int?     @default(0)
+  study_hours_per_day      Int?     @default(4)
+  created_at               DateTime @default(now())
+  updated_at               DateTime @updatedAt
+
+  user                     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model Bookmark {
+  id             String      @id @default(uuid())
+  user_id        String
+  opportunity_id String
+  created_at     DateTime    @default(now())
+
+  user           User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  opportunity    Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, opportunity_id])
+  @@map("bookmarks")
+}
+
+model PrepProgress {
+  id               String      @id @default(uuid())
+  user_id          String
+  opportunity_id   String
+  completed_topics Json        // ["Quantitative Aptitude/Arithmetic", "General Awareness/Current Affairs"]
+  notes            Json?       // User private notes on topics
+  updated_at       DateTime    @updatedAt
+
+  user             User        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  opportunity      Opportunity @relation(fields: [opportunity_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, opportunity_id])
+  @@map("prep_progress")
+}

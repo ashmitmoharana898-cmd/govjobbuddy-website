@@ -1,0 +1,62 @@
+# ==============================================================================
+# GovJobBuddy .gitignore
+# Node.js + Express + React + Vite + Prisma + PostgreSQL / Supabase
+# ==============================================================================
+
+# Dependencies
+node_modules/
+*/node_modules/
+server/node_modules/
+frontend/node_modules/
+
+# Python Virtual Environments & Bytecode
+.venv/
+*/.venv/
+__pycache__/
+*/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Local Environment Variables & Secrets
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# SQLite Development Databases & Backups (Keep Local Only)
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+backend/govjobbuddy.db
+backups/
+.tmp/
+
+# Production Build Artifacts (Built from source on deployment)
+frontend/dist/
+dist/
+build/
+
+# Logs & Runtime Diagnostics
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS, Editor & Executable Binaries
+*.exe
+cloudflared.exe
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
