@@ -11,14 +11,16 @@
     "postinstall": "npx prisma generate --schema=server/prisma/schema.prisma",
     "build:server": "npx prisma generate --schema=server/prisma/schema.prisma",
     "build:frontend": "npm --prefix frontend install && npm --prefix frontend run build",
-    "build": "npx prisma generate --schema=server/prisma/schema.prisma",
+    "build": "npx prisma generate --schema=server/prisma/schema.prisma && npm --prefix frontend install && npm --prefix frontend run build",
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "prisma:generate": "npx prisma generate --schema=server/prisma/schema.prisma",
     "prisma:migrate": "npx prisma migrate deploy --schema=server/prisma/schema.prisma",
     "test:comparison": "node tools/compare_backends.js",
     "test:cors": "node tools/test_cors.js",
-    "test:serving": "node tools/test_production_serving.js"
+    "test:serving": "node tools/test_production_serving.js",
+    "deploy": "wrangler deploy",
+    "preview": "wrangler dev"
   },
   "keywords": [
     "govjobbuddy",
@@ -44,5 +46,8 @@
     "morgan": "^1.10.0",
     "pg": "^8.23.1",
     "prisma": "^5.22.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.145.0"
   }
 }
