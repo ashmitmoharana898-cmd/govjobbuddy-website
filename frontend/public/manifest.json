@@ -3,12 +3,12 @@
   "name": "GovJobBuddy — India Government Jobs & Exam Research",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "./favicon.svg",
       "type": "image/svg+xml",
       "sizes": "512x512 192x192 any"
     }
   ],
-  "start_url": "/",
+  "start_url": "./",
   "background_color": "#0b132b",
   "theme_color": "#0b132b",
   "display": "standalone",
