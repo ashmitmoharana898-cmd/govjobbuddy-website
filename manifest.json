@@ -1,0 +1,17 @@
+{
+  "short_name": "GovJobBuddy",
+  "name": "GovJobBuddy — India Government Jobs & Exam Research",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "512x512 192x192 any"
+    }
+  ],
+  "start_url": "./",
+  "background_color": "#0b132b",
+  "theme_color": "#0b132b",
+  "display": "standalone",
+  "orientation": "portrait",
+  "description": "Discover verified marquee and hidden gem government jobs in India with personalized preparation research."
+}
