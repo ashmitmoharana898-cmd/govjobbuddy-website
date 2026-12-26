@@ -1,17 +1,20 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  Smartphone, 
-  Mail, 
-  ArrowRight, 
-  CheckCircle2, 
-  Shield, 
-  KeyRound, 
-  RefreshCw, 
-  User,
-  Sparkles
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  Smartphone,
+  Mail,
+  ArrowRight,
+  CheckCircle2,
+  Shield,
+  RefreshCw,
 } from 'lucide-react';
 import { requestOtp, verifyOtp, loginWithGoogle } from '../services/api';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isOfflineOrServerFailure(err) {
+  return Boolean(err?.isNetworkError || (typeof err?.status === 'number' && err.status >= 500));
+}
 
 export default function AuthModal({ 
   isOpen, 
@@ -27,15 +30,31 @@ export default function AuthModal({
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setSuccessMessage('');
+    setOtpStep(false);
+    setOtpCode('');
+    setLoading(false);
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   // Handle Phone Submit (Step 1: Request OTP)
   const handleRequestOtp = async (e) => {
     e.preventDefault();
     setError('');
+    setSuccessMessage('');
     const cleaned = phoneNumber.replace(/\D/g, '');
     if (cleaned.length !== 10) {
-      setError('Please enter a valid 10-digit Indian mobile number');
+      setError('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
     setLoading(true);
@@ -46,9 +65,12 @@ export default function AuthModal({
       setSuccessMessage(res.message || `OTP sent to +91 ${cleaned}`);
     } catch (err) {
       setLoading(false);
-      // Demo fallback if backend is unreachable or strictly local dev
-      setOtpStep(true);
-      setSuccessMessage(`OTP sent to +91 ${cleaned} (Demo OTP: 123456)`);
+      if (isOfflineOrServerFailure(err)) {
+        setOtpStep(true);
+        setSuccessMessage(`Offline demo mode: OTP ready for +91 ${cleaned} (Use 123456)`);
+      } else {
+        setError(err.message || 'Unable to send OTP. Please try again.');
+      }
     }
   };
 
@@ -57,70 +79,100 @@ export default function AuthModal({
     e.preventDefault();
     setError('');
     const cleaned = phoneNumber.replace(/\D/g, '');
-    if (!otpCode || otpCode.length < 4) {
-      setError('Please enter the OTP code (e.g. 123456)');
+    const trimmedOtp = otpCode.trim();
+    if (trimmedOtp.length !== 6) {
+      setError('Please enter the 6-digit OTP code (e.g. 123456).');
       return;
     }
     setLoading(true);
     try {
-      const res = await verifyOtp(cleaned, otpCode);
+      const res = await verifyOtp(cleaned, trimmedOtp);
       setLoading(false);
       if (res.user) {
-        if (res.token) localStorage.setItem('govjob_auth_token', res.token);
+        if (res.token) {
+          try {
+            localStorage.setItem('govjob_auth_token', res.token);
+          } catch {
+            // Ignore storage restrictions
+          }
+        }
         onLoginSuccess(res.user);
         onClose();
+      } else {
+        setError('Unexpected response from authentication server.');
       }
     } catch (err) {
-      // If error from backend, check if 123456 demo code
-      if (otpCode === '123456') {
-        setLoading(false);
-        const user = {
-          name: `Candidate +91 ${cleaned.slice(-4)}`,
-          phone: `+91 ${cleaned}`,
-          email: null,
-          authMethod: 'phone',
-          isLoggedIn: true,
-          joinedAt: new Date().toISOString()
-        };
-        onLoginSuccess(user);
-        onClose();
+      setLoading(false);
+      if (isOfflineOrServerFailure(err)) {
+        if (trimmedOtp === '123456') {
+          const user = {
+            name: `Candidate +91 ${cleaned.slice(-4)}`,
+            phone: `+91 ${cleaned}`,
+            email: null,
+            authMethod: 'phone',
+            isLoggedIn: true,
+            isOfflineSession: true,
+            joinedAt: new Date().toISOString(),
+          };
+          onLoginSuccess(user);
+          onClose();
+          return;
+        }
+        setError('Server unreachable. Use demo OTP 123456 for offline sign-in.');
         return;
       }
-      setLoading(false);
       setError(err.message || 'Invalid OTP code. Please try again.');
     }
   };
 
   // Handle Google / Gmail 1-Click Sign-in
   const handleGoogleLogin = async (customEmail) => {
-    setLoading(true);
     setError('');
-    const chosenEmail = customEmail || email || 'candidate.aspirant@gmail.com';
+    setSuccessMessage('');
+    const chosenEmail = (customEmail !== undefined ? customEmail : email).trim().toLowerCase();
+    if (!EMAIL_REGEX.test(chosenEmail)) {
+      setError('Please enter a valid Google / Gmail email address.');
+      return;
+    }
+
+    setLoading(true);
     const namePart = chosenEmail.split('@')[0];
-    const displayName = namePart.charAt(0).toUpperCase() + namePart.slice(1).replace('.', ' ');
-    
+    const displayName = namePart.charAt(0).toUpperCase() + namePart.slice(1).replace(/[._-]/g, ' ');
+
     try {
       const res = await loginWithGoogle(chosenEmail, displayName);
       setLoading(false);
       if (res.user) {
-        if (res.token) localStorage.setItem('govjob_auth_token', res.token);
+        if (res.token) {
+          try {
+            localStorage.setItem('govjob_auth_token', res.token);
+          } catch {
+            // Ignore storage restrictions
+          }
+        }
         onLoginSuccess(res.user);
         onClose();
+      } else {
+        setError('Unexpected response from authentication server.');
       }
     } catch (err) {
       setLoading(false);
-      // Fallback
-      const user = {
-        name: displayName,
-        email: chosenEmail,
-        phone: null,
-        avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${displayName}&backgroundColor=0369a1,0f172a`,
-        authMethod: 'google',
-        isLoggedIn: true,
-        joinedAt: new Date().toISOString()
-      };
-      onLoginSuccess(user);
-      onClose();
+      if (isOfflineOrServerFailure(err)) {
+        const user = {
+          name: displayName,
+          email: chosenEmail,
+          phone: null,
+          avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(displayName)}&backgroundColor=0369a1,0f172a`,
+          authMethod: 'google',
+          isLoggedIn: true,
+          isOfflineSession: true,
+          joinedAt: new Date().toISOString(),
+        };
+        onLoginSuccess(user);
+        onClose();
+        return;
+      }
+      setError(err.message || 'Google sign-in failed. Please try again.');
     }
   };
 

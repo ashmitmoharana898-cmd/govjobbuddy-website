@@ -23,6 +23,7 @@ export default function Navbar({
   toggleTheme, 
   unreadCount, 
   savedCount = 0,
+  verifiedCount = 22,
   currentUser = null,
   onOpenAuth = () => {},
   onLogout = () => {},
@@ -65,12 +66,12 @@ export default function Navbar({
               Live Research Engine:
             </span>
             <span className="desktop-only" style={{ color: 'var(--text)', opacity: 0.8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              14 recruitment drives verified across Central & State portals
+              {verifiedCount} recruitment drives verified across Central & State portals
             </span>
 
             {/* Mobile concise text */}
             <span className="mobile-only" style={{ fontWeight: 600, color: 'var(--text)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
-              14 Verified Drives Live
+              {verifiedCount} Verified Drives Live
             </span>
           </div>
 

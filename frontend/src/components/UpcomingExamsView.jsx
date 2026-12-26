@@ -1,15 +1,11 @@
 import React, { useState } from 'react';
-import { 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  Building2, 
-  BookOpen, 
-  ArrowRight, 
+import {
+  Calendar,
+  BookOpen,
+  ArrowRight,
   Sparkles,
   ShieldCheck,
-  CheckCircle2,
-  RotateCcw
+  RotateCcw,
 } from 'lucide-react';
 
 export default function UpcomingExamsView({ opportunities = [], onSelect, onStartPrep }) {
@@ -82,7 +78,7 @@ export default function UpcomingExamsView({ opportunities = [], onSelect, onStar
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.75, fontWeight: 600 }}>Level:</span>
-              {['All', 'Central', 'Autonomous Body', 'State'].map(lvl => (
+              {['All', 'Central', 'Autonomous Body', 'PSU', 'State'].map(lvl => (
                 <button
                   key={lvl}
                   type="button"
@@ -115,7 +111,29 @@ export default function UpcomingExamsView({ opportunities = [], onSelect, onStar
 
       {/* Timeline Grid */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {filtered.map((opp) => (
+        {filtered.length === 0 ? (
+          <div style={{
+            backgroundColor: 'var(--surface-main)',
+            border: '1px solid var(--border-light)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 'var(--space-4)',
+            textAlign: 'center'
+          }}>
+            <Calendar size={34} color="var(--cta)" style={{ margin: '0 auto 8px', opacity: 0.6 }} />
+            <h3 style={{ fontSize: '1.05rem', margin: '0 0 6px' }}>No exams match these filters</h3>
+            <p style={{ fontSize: '0.84375rem', color: 'var(--text)', opacity: 0.75, margin: '0 0 14px' }}>
+              Try clearing the level or recurrence cycle filters to view all scheduled exams.
+            </p>
+            <button
+              type="button"
+              onClick={() => { setLevelFilter('All'); setCycleFilter('All'); }}
+              className="btn btn-cta"
+              style={{ minHeight: 38, fontSize: '0.8125rem' }}
+            >
+              Reset Exam Filters
+            </button>
+          </div>
+        ) : filtered.map((opp) => (
           <div 
             key={opp.id}
             style={{
@@ -182,7 +200,7 @@ export default function UpcomingExamsView({ opportunities = [], onSelect, onStar
                 {opp.title}
               </h4>
               <div style={{ fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.8 }}>
-                {opp.organization} • {opp.vacancies_count.toLocaleString()} Vacancies • {opp.location}
+                {opp.organization} • {(opp.vacancies_count ?? 0).toLocaleString()} Vacancies • {opp.location}
               </div>
             </div>
 

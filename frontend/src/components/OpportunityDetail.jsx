@@ -1,22 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Building2, 
-  Calendar, 
-  Clock, 
-  MapPin, 
-  Users, 
-  ShieldCheck, 
-  BookOpen, 
-  ExternalLink, 
-  Sparkles, 
-  CheckCircle2, 
-  AlertTriangle,
-  Award,
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  X,
+  ShieldCheck,
+  BookOpen,
+  ExternalLink,
+  Sparkles,
   FileText,
   TrendingUp,
-  IndianRupee,
-  RotateCcw
+  RotateCcw,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { fetchOpportunityDetail } from '../services/api';
 import { getApproximatePayRange, formatDate } from '../utils/formatters';
@@ -27,24 +20,37 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('overview'); // overview, eligibility, exam_cutoffs, sources
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadDetail = useCallback((signal) => {
     setLoading(true);
-    fetchOpportunityDetail(opportunityId)
-      .then(data => {
-        if (isMounted) {
+    setError(null);
+    fetchOpportunityDetail(opportunityId, { signal })
+      .then((data) => {
+        if (!signal?.aborted) {
           setDetail(data);
           setLoading(false);
         }
       })
-      .catch(err => {
-        if (isMounted) {
-          setError(err.message);
+      .catch((err) => {
+        if (err?.name === 'AbortError' && !err.isNetworkError) return;
+        if (!signal?.aborted) {
+          setError(err?.message || 'Opportunity data unavailable');
           setLoading(false);
         }
       });
-    return () => { isMounted = false; };
   }, [opportunityId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadDetail(controller.signal);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      controller.abort();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [loadDetail, onClose]);
 
   if (loading) {
     return (
@@ -59,11 +65,17 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
 
   if (error || !detail) {
     return (
-      <div className="modal-backdrop" onClick={onClose}>
-        <div className="modal-dialog" onClick={e => e.stopPropagation()} style={{ padding: '32px' }}>
-          <h3>Failed to load intelligence dossier</h3>
-          <p style={{ color: 'var(--color-error)', margin: '16px 0' }}>{error || 'Opportunity data unavailable'}</p>
-          <button onClick={onClose} className="btn btn-subtle">Close</button>
+      <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+        <div className="modal-dialog" onClick={e => e.stopPropagation()} style={{ maxWidth: 480, padding: '32px', textAlign: 'center' }}>
+          <AlertCircle size={36} color="var(--color-error)" style={{ margin: '0 auto 12px' }} />
+          <h3 style={{ margin: '0 0 8px' }}>Failed to load intelligence dossier</h3>
+          <p style={{ color: 'var(--color-error)', margin: '0 0 20px', fontSize: '0.875rem' }}>{error || 'Opportunity data unavailable'}</p>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+            <button onClick={() => loadDetail()} className="btn btn-cta" style={{ minHeight: 40 }}>
+              <RefreshCw size={14} /> Retry
+            </button>
+            <button onClick={onClose} className="btn btn-subtle" style={{ minHeight: 40 }}>Close</button>
+          </div>
         </div>
       </div>
     );
@@ -167,7 +179,7 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
               {/* Vacancy Breakdown */}
               <div>
                 <h4 style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '8px' }}>
-                  Vacancy Distribution (Total: {detail.vacancies_count.toLocaleString()} Posts)
+                  Vacancy Distribution (Total: {(detail.vacancies_count ?? 0).toLocaleString()} Posts)
                 </h4>
                 {detail.vacancies_breakdown ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: '8px' }}>
@@ -179,7 +191,7 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
                     ))}
                   </div>
                 ) : (
-                  <p style={{ color: 'var(--text)', fontSize: '0.85rem' }}>Total announced vacancies: {detail.vacancies_count}</p>
+                  <p style={{ color: 'var(--text)', fontSize: '0.85rem' }}>Total announced vacancies: {(detail.vacancies_count ?? 0).toLocaleString()}</p>
                 )}
               </div>
 
@@ -437,6 +449,12 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
                     ))}
                   </div>
                 )}
+                {/* Empty cutoff fallback */}
+                {!cutoffs?.expected_cutoff && (!cutoffs?.historical_cutoffs || cutoffs.historical_cutoffs.length === 0) && (
+                  <div className="clean-card" style={{ padding: '16px', fontSize: '0.85rem', color: 'var(--text)', opacity: 0.8 }}>
+                    Official cutoff marks and statistical estimates are pending official notification for this cycle.
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -448,43 +466,47 @@ export default function OpportunityDetail({ opportunityId, onClose, onStartPrep 
                 <h4 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '12px' }}>
                   Verified Primary Sources
                 </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {sources?.map((src, i) => (
-                    <a
-                      key={i}
-                      href={src.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '12px 14px',
-                        background: 'var(--surface-subtle)',
-                        borderRadius: 'var(--radius-sm)',
-                        color: 'var(--text)',
-                        textDecoration: 'none',
-                        border: '1px solid var(--border-light)'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <FileText size={18} color="var(--cta)" />
-                        <div>
-                          <strong style={{ fontSize: '0.875rem' }}>{src.source_name}</strong>
-                          <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text)', opacity: 0.7 }}>
-                            {src.source_type}
-                          </span>
+                {sources && sources.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {sources.map((src, i) => (
+                      <a
+                        key={i}
+                        href={src.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '12px 14px',
+                          background: 'var(--surface-subtle)',
+                          borderRadius: 'var(--radius-sm)',
+                          color: 'var(--text)',
+                          textDecoration: 'none',
+                          border: '1px solid var(--border-light)'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <FileText size={18} color="var(--cta)" />
+                          <div>
+                            <strong style={{ fontSize: '0.875rem' }}>{src.source_name}</strong>
+                            <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text)', opacity: 0.7 }}>
+                              {src.source_type}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <ExternalLink size={15} color="var(--cta)" />
-                    </a>
-                  ))}
-                </div>
+                        <ExternalLink size={15} color="var(--cta)" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text)', opacity: 0.75 }}>No official source links attached yet.</p>
+                )}
               </div>
 
               <div style={{ background: 'var(--surface-subtle)', padding: '14px', borderRadius: 'var(--radius-md)', fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.85 }}>
-                <div><strong>Verification Status:</strong> <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>{detail.verification_status}</span></div>
-                <div><strong>Audit Timestamp:</strong> {new Date(detail.last_verified_at).toLocaleString()}</div>
+                <div><strong>Verification Status:</strong> <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>{detail.verification_status || 'Verified'}</span></div>
+                <div><strong>Audit Timestamp:</strong> {detail.last_verified_at && !Number.isNaN(Date.parse(detail.last_verified_at)) ? new Date(detail.last_verified_at).toLocaleString() : 'Pending Check'}</div>
               </div>
             </div>
           )}

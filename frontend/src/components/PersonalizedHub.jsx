@@ -1,18 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  UserCheck, 
-  Sparkles, 
-  Award, 
-  MapPin, 
-  CheckCircle2, 
-  AlertCircle, 
-  Sliders, 
-  BookOpen, 
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  BookOpen,
   ArrowRight,
   RefreshCw,
-  Clock,
   User,
-  ShieldCheck
 } from 'lucide-react';
 import { getRecommendations } from '../services/api';
 
@@ -21,24 +15,24 @@ export default function PersonalizedHub({ profile, onOpenProfile, onSelectOpport
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const fetchMatches = async (currentProfile) => {
+  const fetchMatches = useCallback(async (currentProfile) => {
     setLoading(true);
     setError(null);
     try {
       const data = await getRecommendations(currentProfile);
-      setMatches(data);
+      setMatches(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message);
+      setError(err?.message || 'Failed to compute recommendations');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (profile) {
       fetchMatches(profile);
     }
-  }, [profile]);
+  }, [profile, fetchMatches]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }} className="reveal-on-scroll">
@@ -211,7 +205,31 @@ export default function PersonalizedHub({ profile, onOpenProfile, onSelectOpport
             padding: 'var(--space-3)', 
             textAlign: 'center' 
           }}>
-            <p style={{ color: 'var(--color-error)' }}>{error}</p>
+            <AlertCircle size={32} color="var(--color-error)" style={{ margin: '0 auto 8px' }} />
+            <p style={{ color: 'var(--color-error)', margin: '0 0 12px', fontWeight: 600 }}>{error}</p>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+              <button onClick={() => fetchMatches(profile)} className="btn btn-cta" style={{ minHeight: 38 }}>
+                <RefreshCw size={14} /> Retry Matches
+              </button>
+              <button onClick={onOpenProfile} className="btn btn-subtle" style={{ minHeight: 38 }}>
+                Edit Profile
+              </button>
+            </div>
+          </div>
+        ) : matches.length === 0 ? (
+          <div style={{
+            backgroundColor: 'var(--surface-main)',
+            border: '1px solid var(--border-light)',
+            borderRadius: 'var(--radius-lg)',
+            padding: 'var(--space-4)',
+            textAlign: 'center'
+          }}>
+            <p style={{ color: 'var(--text)', opacity: 0.8, marginBottom: '12px' }}>
+              No candidate match records available yet. Update your profile or recalculate.
+            </p>
+            <button onClick={onOpenProfile} className="btn btn-cta" style={{ minHeight: 40 }}>
+              Update Candidate Profile
+            </button>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -289,7 +307,7 @@ export default function PersonalizedHub({ profile, onOpenProfile, onSelectOpport
                       </h4>
 
                       <div style={{ fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.8 }}>
-                        {opp.organization} • {opp.vacancies_count.toLocaleString()} Posts • Deadline: <strong>{opp.application_deadline}</strong> ({opp.days_remaining}d left)
+                        {opp.organization} • {(opp.vacancies_count ?? 0).toLocaleString()} Posts • Deadline: <strong>{opp.application_deadline}</strong> ({opp.days_remaining >= 0 ? `${opp.days_remaining}d left` : 'Closed'})
                       </div>
                     </div>
 

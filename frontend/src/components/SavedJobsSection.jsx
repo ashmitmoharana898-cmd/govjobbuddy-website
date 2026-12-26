@@ -1,15 +1,9 @@
 import React, { useMemo } from 'react';
-import { 
-  Bookmark, 
-  Sparkles, 
-  ArrowRight, 
-  BookOpen, 
-  Building2, 
-  ShieldCheck, 
-  TrendingUp, 
-  HelpCircle,
+import {
+  Bookmark,
+  Sparkles,
   FolderHeart,
-  Compass
+  Compass,
 } from 'lucide-react';
 import OpportunityCard from './OpportunityCard';
 

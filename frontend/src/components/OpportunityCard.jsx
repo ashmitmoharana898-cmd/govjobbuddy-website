@@ -1,15 +1,12 @@
 import React from 'react';
-import { 
-  Building2, 
-  Users, 
-  Clock, 
-  ShieldCheck, 
-  Sparkles, 
-  ArrowRight, 
-  BookOpen, 
+import {
+  Building2,
+  ShieldCheck,
+  Sparkles,
+  ArrowRight,
+  BookOpen,
   Bookmark,
-  IndianRupee,
-  RotateCcw 
+  RotateCcw,
 } from 'lucide-react';
 import { getApproximatePayRange, formatDate } from '../utils/formatters';
 
@@ -124,7 +121,7 @@ export default function OpportunityCard({
               VACANCIES
             </div>
             <div style={{ fontWeight: 700, color: 'var(--text)', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {opportunity.vacancies_count.toLocaleString()}
+              {(opportunity.vacancies_count ?? 0).toLocaleString()}
             </div>
           </div>
 
@@ -328,7 +325,7 @@ export default function OpportunityCard({
             VACANCIES
           </div>
           <div style={{ fontWeight: 700, color: 'var(--text)', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {opportunity.vacancies_count.toLocaleString()}
+            {(opportunity.vacancies_count ?? 0).toLocaleString()}
           </div>
         </div>
 

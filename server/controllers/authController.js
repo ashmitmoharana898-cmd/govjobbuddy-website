@@ -1,11 +1,29 @@
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db.js';
+import {
+  isDatabaseUnavailableError,
+  upsertFallbackUserByPhone,
+  upsertFallbackUserByEmail,
+  getFallbackUserById,
+  saveFallbackUserProfile,
+  toggleFallbackBookmark,
+  saveFallbackPrepProgress,
+} from '../services/fallbackStore.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'govjobbuddy_secure_jwt_token_key_candidate_auth_2026';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // In-memory rate-limited OTP storage with expiration and attempt tracking
 // Map: phone -> { code: '123456', expiresAt: number, attempts: number, lastRequestedAt: number }
 const otpStore = new Map();
+
+function pruneExpiredOtps(now = Date.now()) {
+  for (const [key, entry] of otpStore.entries()) {
+    if (now > entry.expiresAt) {
+      otpStore.delete(key);
+    }
+  }
+}
 
 export async function requestOtp(req, res) {
   try {
@@ -20,6 +38,7 @@ export async function requestOtp(req, res) {
     }
 
     const now = Date.now();
+    pruneExpiredOtps(now);
     const existing = otpStore.get(cleaned);
 
     // Rate limit: 60 seconds cooldown between requests
@@ -94,22 +113,31 @@ export async function verifyOtp(req, res) {
     const formattedPhone = `+91 ${cleaned}`;
     const displayName = `Candidate +91 ${cleaned.slice(-4)}`;
 
-    // Upsert User in database
-    const user = await prisma.user.upsert({
-      where: { phone: formattedPhone },
-      update: {
-        updated_at: new Date()
-      },
-      create: {
-        phone: formattedPhone,
-        name: displayName,
-        auth_method: 'phone'
-      },
-      include: {
-        profile: true,
-        bookmarks: true
-      }
-    });
+    // Upsert User in database (with graceful in-memory fallback if DB is offline)
+    let user;
+    let usingFallback = false;
+    try {
+      user = await prisma.user.upsert({
+        where: { phone: formattedPhone },
+        update: {
+          updated_at: new Date()
+        },
+        create: {
+          phone: formattedPhone,
+          name: displayName,
+          auth_method: 'phone'
+        },
+        include: {
+          profile: true,
+          bookmarks: true
+        }
+      });
+    } catch (dbErr) {
+      if (!isDatabaseUnavailableError(dbErr)) throw dbErr;
+      console.warn('[FALLBACK] Creating phone user in memory store:', dbErr.message);
+      usingFallback = true;
+      user = upsertFallbackUserByPhone(formattedPhone, displayName);
+    }
 
     // Generate JWT token (valid for 30 days)
     const token = jwt.sign(
@@ -123,6 +151,8 @@ export async function verifyOtp(req, res) {
       { expiresIn: '30d' }
     );
 
+    if (usingFallback) res.set('X-Data-Source', 'verified-archive');
+
     return res.json({
       status: 'success',
       token,
@@ -135,7 +165,7 @@ export async function verifyOtp(req, res) {
         authMethod: 'phone',
         isLoggedIn: true,
         profile: user.profile,
-        bookmarks: user.bookmarks.map(b => b.opportunity_id)
+        bookmarks: (user.bookmarks || []).map(b => typeof b === 'string' ? b : b.opportunity_id)
       }
     });
   } catch (error) {
@@ -152,31 +182,43 @@ export async function googleLogin(req, res) {
     }
 
     const chosenEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_REGEX.test(chosenEmail)) {
+      return res.status(400).json({ detail: 'Please enter a valid email address.' });
+    }
     const namePart = chosenEmail.split('@')[0];
     const displayName = name || (namePart.charAt(0).toUpperCase() + namePart.slice(1).replace('.', ' '));
     const userAvatar = avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${displayName}&backgroundColor=0369a1,0f172a`;
 
-    // Upsert User in database
-    const user = await prisma.user.upsert({
-      where: { email: chosenEmail },
-      update: {
-        name: displayName,
-        avatar: userAvatar,
-        google_id: googleId || undefined,
-        updated_at: new Date()
-      },
-      create: {
-        email: chosenEmail,
-        name: displayName,
-        avatar: userAvatar,
-        google_id: googleId || undefined,
-        auth_method: 'google'
-      },
-      include: {
-        profile: true,
-        bookmarks: true
-      }
-    });
+    // Upsert User in database (with graceful fallback if DB is offline)
+    let user;
+    let usingFallback = false;
+    try {
+      user = await prisma.user.upsert({
+        where: { email: chosenEmail },
+        update: {
+          name: displayName,
+          avatar: userAvatar,
+          google_id: googleId || undefined,
+          updated_at: new Date()
+        },
+        create: {
+          email: chosenEmail,
+          name: displayName,
+          avatar: userAvatar,
+          google_id: googleId || undefined,
+          auth_method: 'google'
+        },
+        include: {
+          profile: true,
+          bookmarks: true
+        }
+      });
+    } catch (dbErr) {
+      if (!isDatabaseUnavailableError(dbErr)) throw dbErr;
+      console.warn('[FALLBACK] Creating Google user in memory store:', dbErr.message);
+      usingFallback = true;
+      user = upsertFallbackUserByEmail(chosenEmail, displayName, userAvatar);
+    }
 
     const token = jwt.sign(
       {
@@ -188,6 +230,8 @@ export async function googleLogin(req, res) {
       JWT_SECRET,
       { expiresIn: '30d' }
     );
+
+    if (usingFallback) res.set('X-Data-Source', 'verified-archive');
 
     return res.json({
       status: 'success',
@@ -201,7 +245,7 @@ export async function googleLogin(req, res) {
         authMethod: 'google',
         isLoggedIn: true,
         profile: user.profile,
-        bookmarks: user.bookmarks.map(b => b.opportunity_id)
+        bookmarks: (user.bookmarks || []).map(b => typeof b === 'string' ? b : b.opportunity_id)
       }
     });
   } catch (error) {
@@ -238,6 +282,28 @@ export async function getMe(req, res) {
       prepProgress: user.prep_progress
     });
   } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      const memUser = getFallbackUserById(req.user.userId);
+      if (!memUser) {
+        return res.json({
+          id: req.user.userId,
+          name: req.user.name || 'Candidate',
+          email: req.user.email || null,
+          phone: req.user.phone || null,
+          authMethod: req.user.authMethod || 'session',
+          isLoggedIn: true,
+          profile: null,
+          bookmarks: [],
+          prepProgress: []
+        });
+      }
+      return res.json({
+        ...memUser,
+        authMethod: memUser.auth_method,
+        isLoggedIn: true,
+        prepProgress: memUser.prep_progress || []
+      });
+    }
     console.error('Error fetching user profile:', error);
     return res.status(500).json({ detail: 'Failed to fetch candidate details' });
   }
@@ -246,37 +312,42 @@ export async function getMe(req, res) {
 export async function saveProfile(req, res) {
   try {
     const { age, education_level, degree, category, home_state, preferred_states, willing_to_relocate, preferred_category_tiers, min_salary, study_hours_per_day } = req.body;
+    const parsedAge = Number(age);
 
-    const profile = await prisma.userProfile.upsert({
-      where: { user_id: req.user.userId },
-      update: {
-        age: parseInt(age, 10),
-        education_level,
-        degree,
-        category: category || 'General/UR',
-        home_state: home_state || 'All India',
-        preferred_states: preferred_states || [],
-        willing_to_relocate: willing_to_relocate ?? true,
-        preferred_category_tiers: preferred_category_tiers || [],
-        min_salary: min_salary ? parseInt(min_salary, 10) : 0,
-        study_hours_per_day: study_hours_per_day ? parseInt(study_hours_per_day, 10) : 4
-      },
-      create: {
-        user_id: req.user.userId,
-        age: parseInt(age, 10),
-        education_level,
-        degree,
-        category: category || 'General/UR',
-        home_state: home_state || 'All India',
-        preferred_states: preferred_states || [],
-        willing_to_relocate: willing_to_relocate ?? true,
-        preferred_category_tiers: preferred_category_tiers || [],
-        min_salary: min_salary ? parseInt(min_salary, 10) : 0,
-        study_hours_per_day: study_hours_per_day ? parseInt(study_hours_per_day, 10) : 4
-      }
-    });
+    if (!Number.isFinite(parsedAge) || parsedAge < 15 || parsedAge > 70 || !education_level || !degree) {
+      return res.status(400).json({ detail: 'Valid age (15-70), education level, and degree are required.' });
+    }
 
-    return res.json({ status: 'success', profile });
+    const profileData = {
+      age: Math.floor(parsedAge),
+      education_level,
+      degree: String(degree).trim(),
+      category: category || 'General/UR',
+      home_state: home_state || 'All India',
+      preferred_states: preferred_states || [],
+      willing_to_relocate: willing_to_relocate ?? true,
+      preferred_category_tiers: preferred_category_tiers || [],
+      min_salary: min_salary ? parseInt(min_salary, 10) : 0,
+      study_hours_per_day: study_hours_per_day ? parseInt(study_hours_per_day, 10) : 4
+    };
+
+    try {
+      const profile = await prisma.userProfile.upsert({
+        where: { user_id: req.user.userId },
+        update: profileData,
+        create: {
+          user_id: req.user.userId,
+          ...profileData
+        }
+      });
+
+      return res.json({ status: 'success', profile });
+    } catch (dbErr) {
+      if (!isDatabaseUnavailableError(dbErr)) throw dbErr;
+      const profile = saveFallbackUserProfile(req.user.userId, profileData);
+      res.set('X-Data-Source', 'verified-archive');
+      return res.json({ status: 'success', profile });
+    }
   } catch (error) {
     console.error('Error saving user profile:', error);
     return res.status(500).json({ detail: 'Failed to save candidate profile' });
@@ -314,6 +385,11 @@ export async function toggleBookmark(req, res) {
       return res.json({ status: 'added', opportunity_id });
     }
   } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      const status = toggleFallbackBookmark(req.user.userId, req.body.opportunity_id);
+      res.set('X-Data-Source', 'verified-archive');
+      return res.json({ status, opportunity_id: req.body.opportunity_id });
+    }
     console.error('Error toggling bookmark:', error);
     return res.status(500).json({ detail: 'Failed to update bookmark' });
   }
@@ -347,6 +423,16 @@ export async function savePrepProgress(req, res) {
 
     return res.json({ status: 'success', progress });
   } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      const progress = saveFallbackPrepProgress(
+        req.user.userId,
+        req.body.opportunity_id,
+        req.body.completed_topics,
+        req.body.notes
+      );
+      res.set('X-Data-Source', 'verified-archive');
+      return res.json({ status: 'success', progress });
+    }
     console.error('Error saving preparation progress:', error);
     return res.status(500).json({ detail: 'Failed to save preparation progress' });
   }

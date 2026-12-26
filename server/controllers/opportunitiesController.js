@@ -1,4 +1,10 @@
 import { prisma } from '../db.js';
+import {
+  withDbFallback,
+  listFallbackOpportunities,
+  getFallbackOpportunityDetail,
+  getFallbackOpportunityPrep,
+} from '../services/fallbackStore.js';
 
 export async function listOpportunities(req, res) {
   try {
@@ -14,19 +20,15 @@ export async function listOpportunities(req, res) {
       deadline_within,
       recurrence_cycle,
       sector,
-      sort_by = 'deadline'
+      sort_by = 'deadline',
     } = req.query;
 
     const where = {};
 
-    // 1. Education Level filter (via relation)
     if (education_level && education_level !== 'All') {
-      where.eligibility = {
-        education_level: education_level
-      };
+      where.eligibility = { education_level };
     }
 
-    // 2. Search query (matches title, org, dept, sector, aliases, location, state, slug, recurrence)
     if (q && q.trim()) {
       const searchTerm = q.trim();
       where.OR = [
@@ -39,33 +41,18 @@ export async function listOpportunities(req, res) {
         { state: { contains: searchTerm, mode: 'insensitive' } },
         { slug: { contains: searchTerm, mode: 'insensitive' } },
         { recurrence_cycle: { contains: searchTerm, mode: 'insensitive' } },
-        { cycle_frequency: { contains: searchTerm, mode: 'insensitive' } }
+        { cycle_frequency: { contains: searchTerm, mode: 'insensitive' } },
       ];
     }
 
-    // 3. Sector filter
     if (sector && sector !== 'All') {
       where.sector = { contains: sector, mode: 'insensitive' };
     }
+    if (government_level && government_level !== 'All') where.government_level = government_level;
+    if (state && state !== 'All') where.state = state;
+    if (category_tier && category_tier !== 'All') where.category_tier = category_tier;
+    if (language && language !== 'All') where.language_accessibility = language;
 
-    // 4. Exact field filters
-    if (government_level && government_level !== 'All') {
-      where.government_level = government_level;
-    }
-
-    if (state && state !== 'All') {
-      where.state = state;
-    }
-
-    if (category_tier && category_tier !== 'All') {
-      where.category_tier = category_tier;
-    }
-
-    if (language && language !== 'All') {
-      where.language_accessibility = language;
-    }
-
-    // 5. Recurrence cycle filter
     if (recurrence_cycle && recurrence_cycle !== 'All') {
       if (recurrence_cycle.includes('6') || recurrence_cycle.includes('Bi-Annual')) {
         where.recurrence_cycle = { contains: '6 Months', mode: 'insensitive' };
@@ -78,43 +65,30 @@ export async function listOpportunities(req, res) {
       }
     }
 
-    // 6. Hidden Gem filter
     if (is_hidden_gem !== undefined && is_hidden_gem !== '') {
       where.is_hidden_gem = is_hidden_gem === 'true' || is_hidden_gem === true;
     }
+    if (status && status !== 'All') where.status = status;
 
-    // 7. Status filter
-    if (status && status !== 'All') {
-      where.status = status;
-    }
-
-    // 8. Deadline within filter
     if (deadline_within !== undefined && deadline_within !== '') {
       const days = parseInt(deadline_within, 10);
-      if (!isNaN(days)) {
+      if (!isNaN(days) && days >= 0) {
         where.days_remaining = { lte: days, gte: 0 };
       }
     }
 
-    // 9. Sorting
-    let orderBy = {};
-    if (sort_by === 'vacancies') {
-      orderBy = { vacancies_count: 'desc' };
-    } else if (sort_by === 'latest') {
-      orderBy = { application_start_date: 'desc' };
-    } else if (sort_by === 'exam_date') {
-      orderBy = { exam_date: { sort: 'asc', nulls: 'last' } };
-    } else {
-      // default: deadline
-      orderBy = { days_remaining: 'asc' };
-    }
+    let orderBy = { days_remaining: 'asc' };
+    if (sort_by === 'vacancies') orderBy = { vacancies_count: 'desc' };
+    else if (sort_by === 'latest') orderBy = { application_start_date: 'desc' };
+    else if (sort_by === 'exam_date') orderBy = { exam_date: 'asc' };
 
-    const opportunities = await prisma.opportunity.findMany({
-      where,
-      orderBy
-    });
+    const { data, usedFallback } = await withDbFallback(
+      () => prisma.opportunity.findMany({ where, orderBy }),
+      () => listFallbackOpportunities(req.query)
+    );
 
-    return res.json(opportunities);
+    if (usedFallback) res.set('X-Data-Source', 'verified-archive');
+    return res.json(data);
   } catch (error) {
     console.error('Error fetching opportunities:', error);
     return res.status(500).json({ detail: 'Failed to retrieve opportunities' });
@@ -124,23 +98,24 @@ export async function listOpportunities(req, res) {
 export async function getOpportunityDetail(req, res) {
   try {
     const { id } = req.params;
-
-    const opp = await prisma.opportunity.findFirst({
-      where: {
-        OR: [{ id: id }, { slug: id }]
-      },
-      include: {
-        eligibility: true,
-        exam_structure: true,
-        cutoffs: true,
-        prep_dossier: true
-      }
-    });
+    const { data: opp, usedFallback } = await withDbFallback(
+      () =>
+        prisma.opportunity.findFirst({
+          where: { OR: [{ id }, { slug: id }] },
+          include: {
+            eligibility: true,
+            exam_structure: true,
+            cutoffs: true,
+            prep_dossier: true,
+          },
+        }),
+      () => getFallbackOpportunityDetail(id)
+    );
 
     if (!opp) {
       return res.status(404).json({ detail: 'Opportunity not found' });
     }
-
+    if (usedFallback) res.set('X-Data-Source', 'verified-archive');
     return res.json(opp);
   } catch (error) {
     console.error('Error fetching opportunity detail:', error);
@@ -151,29 +126,34 @@ export async function getOpportunityDetail(req, res) {
 export async function getOpportunityPrepDossier(req, res) {
   try {
     const { id } = req.params;
-
-    const opp = await prisma.opportunity.findFirst({
-      where: {
-        OR: [{ id: id }, { slug: id }]
+    const { data: result, usedFallback } = await withDbFallback(
+      async () => {
+        const opp = await prisma.opportunity.findFirst({
+          where: { OR: [{ id }, { slug: id }] },
+          include: { prep_dossier: true },
+        });
+        if (!opp) return { opportunityFound: false, dossier: null };
+        if (!opp.prep_dossier) return { opportunityFound: true, dossier: null };
+        return {
+          opportunityFound: true,
+          dossier: {
+            syllabus_tree: opp.prep_dossier.syllabus_tree,
+            pyq_collection: opp.prep_dossier.pyq_collection,
+            ranked_resources: opp.prep_dossier.ranked_resources,
+          },
+        };
       },
-      include: {
-        prep_dossier: true
-      }
-    });
+      () => getFallbackOpportunityPrep(id)
+    );
 
-    if (!opp) {
+    if (!result.opportunityFound) {
       return res.status(404).json({ detail: 'Opportunity not found' });
     }
-
-    if (!opp.prep_dossier) {
+    if (!result.dossier) {
       return res.status(404).json({ detail: 'Preparation dossier not available for this opportunity' });
     }
-
-    return res.json({
-      syllabus_tree: opp.prep_dossier.syllabus_tree,
-      pyq_collection: opp.prep_dossier.pyq_collection,
-      ranked_resources: opp.prep_dossier.ranked_resources
-    });
+    if (usedFallback) res.set('X-Data-Source', 'verified-archive');
+    return res.json(result.dossier);
   } catch (error) {
     console.error('Error fetching preparation dossier:', error);
     return res.status(500).json({ detail: 'Failed to retrieve preparation dossier' });

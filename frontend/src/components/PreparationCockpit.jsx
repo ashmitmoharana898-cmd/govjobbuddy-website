@@ -1,29 +1,30 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  BookOpen, 
-  CheckCircle, 
-  Download, 
-  Video, 
-  Book, 
-  Award, 
-  TrendingUp, 
-  Calendar, 
-  CheckSquare, 
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  X,
+  BookOpen,
+  Download,
+  CheckSquare,
   Square,
-  Sparkles,
   ExternalLink,
   ChevronDown,
   ChevronRight,
   Layers,
-  Clock,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { fetchPreparationDossier } from '../services/api';
+import { fetchPreparationDossier, saveUserPrepProgress } from '../services/api';
 
-export default function PreparationCockpit({ opportunity, onClose }) {
+function loadSavedTopics(storageKey) {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    return saved ? JSON.parse(saved) : {};
+  } catch {
+    return {};
+  }
+}
+
+export default function PreparationCockpit({ opportunity, currentUser = null, onClose }) {
   const [dossier, setDossier] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -32,27 +33,23 @@ export default function PreparationCockpit({ opportunity, onClose }) {
   const [studyDays, setStudyDays] = useState(90);
   const [hoursPerDay, setHoursPerDay] = useState(4);
 
-  // Local storage persistence for checked syllabus topics
   const storageKey = `prep_progress_${opportunity.id}`;
-  const [completedTopics, setCompletedTopics] = useState(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [completedTopics, setCompletedTopics] = useState(() => loadSavedTopics(storageKey));
 
-  const loadDossier = (isMounted = true) => {
+  useEffect(() => {
+    setCompletedTopics(loadSavedTopics(storageKey));
+  }, [storageKey]);
+
+  const loadDossier = useCallback((signal) => {
     setLoading(true);
     setError(null);
-    fetchPreparationDossier(opportunity.id)
-      .then(data => {
-        if (isMounted) {
+    fetchPreparationDossier(opportunity.id, { signal })
+      .then((data) => {
+        if (!signal?.aborted) {
           setDossier(data);
           if (data.syllabus_tree && data.syllabus_tree[0]?.subjects) {
             const initialExpanded = {};
-            data.syllabus_tree[0].subjects.forEach((s, idx) => {
+            data.syllabus_tree[0].subjects.forEach((_, idx) => {
               initialExpanded[`0_${idx}`] = true;
             });
             setExpandedSubjects(initialExpanded);
@@ -60,31 +57,52 @@ export default function PreparationCockpit({ opportunity, onClose }) {
           setLoading(false);
         }
       })
-      .catch(err => {
-        if (isMounted) {
-          setError(err.message || 'Failed to load preparation dossier');
+      .catch((err) => {
+        if (err?.name === 'AbortError' && !err.isNetworkError) return;
+        if (!signal?.aborted) {
+          setError(err?.message || 'Failed to load preparation dossier');
           setLoading(false);
         }
       });
-  };
+  }, [opportunity.id]);
 
   useEffect(() => {
-    let isMounted = true;
-    loadDossier(isMounted);
-    return () => { isMounted = false; };
-  }, [opportunity.id]);
+    const controller = new AbortController();
+    loadDossier(controller.signal);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      controller.abort();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [loadDossier, onClose]);
 
   const toggleTopicCheck = (topicKey) => {
     const nextState = { ...completedTopics, [topicKey]: !completedTopics[topicKey] };
     setCompletedTopics(nextState);
-    localStorage.setItem(storageKey, JSON.stringify(nextState));
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(nextState));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    if (currentUser?.isLoggedIn) {
+      const doneList = Object.entries(nextState)
+        .filter(([, checked]) => Boolean(checked))
+        .map(([k]) => k);
+      saveUserPrepProgress(opportunity.id, doneList).catch((err) => {
+        console.warn('Background prep progress sync failed:', err?.message);
+      });
+    }
 
     if (!completedTopics[topicKey]) {
       confetti({
         particleCount: 25,
         spread: 45,
         origin: { y: 0.8 },
-        colors: ['#0369A1', '#3B82F6', '#16A34A']
+        colors: ['#0369A1', '#3B82F6', '#16A34A'],
       });
     }
   };
@@ -131,7 +149,7 @@ export default function PreparationCockpit({ opportunity, onClose }) {
             {error || 'Syllabus and study materials are being structured or verified for this notification.'}
           </p>
           <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-            <button onClick={() => loadDossier(true)} className="btn btn-cta" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <button onClick={() => loadDossier()} className="btn btn-cta" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <RefreshCw size={14} /> Retry
             </button>
             <button onClick={onClose} className="btn btn-subtle">
@@ -383,7 +401,11 @@ export default function PreparationCockpit({ opportunity, onClose }) {
               {/* TAB 2: PYQS */}
               {activeTab === 'pyq' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {dossier.pyq_collection?.map((pyq, idx) => (
+                  {(!dossier.pyq_collection || dossier.pyq_collection.length === 0) ? (
+                    <div className="clean-card" style={{ padding: '24px', textAlign: 'center', color: 'var(--text)', opacity: 0.75 }}>
+                      Previous-year official question papers are pending verification for this notification.
+                    </div>
+                  ) : dossier.pyq_collection.map((pyq, idx) => (
                     <div key={idx} className="clean-card" style={{ padding: '16px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
                         <div>
@@ -435,30 +457,45 @@ export default function PreparationCockpit({ opportunity, onClose }) {
               {/* TAB 3: RANKED STUDY MATERIALS */}
               {activeTab === 'resources' && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
-                  {dossier.ranked_resources && Object.entries(dossier.ranked_resources).map(([tierKey, item]) => (
-                    <div key={tierKey} className="clean-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column' }}>
-                      <span className="badge badge-info" style={{ alignSelf: 'flex-start', textTransform: 'uppercase', marginBottom: '8px' }}>
-                        {tierKey.replace(/_/g, ' ')}
-                      </span>
-                      <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, margin: '0 0 6px 0' }}>
-                        {item.title}
-                      </h4>
-                      <p style={{ fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.8, margin: '0 0 12px 0', flex: 1 }}>
-                        {item.why_recommended}
-                      </p>
-                      {item.link && (
-                        <a 
-                          href={item.link} 
-                          target="_blank" 
-                          rel="noreferrer"
-                          className="btn btn-outline"
-                          style={{ minHeight: 38, fontSize: '0.78125rem', alignSelf: 'flex-start' }}
-                        >
-                          Access Resource <ExternalLink size={13} />
-                        </a>
-                      )}
+                  {(!dossier.ranked_resources || Object.keys(dossier.ranked_resources).length === 0) ? (
+                    <div className="clean-card" style={{ padding: '24px', textAlign: 'center', color: 'var(--text)', opacity: 0.75 }}>
+                      Curated study resources are being compiled for this exam.
                     </div>
-                  ))}
+                  ) : Object.entries(dossier.ranked_resources).map(([tierKey, item]) => {
+                    if (!item) return null;
+                    const displayTitle = item.title || item.channel || item.platform || tierKey.replace(/_/g, ' ');
+                    const displayMeta = item.author_publisher || item.type || '';
+                    const resourceUrl = item.link || item.playlist_url;
+                    return (
+                      <div key={tierKey} className="clean-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column' }}>
+                        <span className="badge badge-info" style={{ alignSelf: 'flex-start', textTransform: 'uppercase', marginBottom: '8px' }}>
+                          {tierKey.replace(/_/g, ' ')}
+                        </span>
+                        <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, margin: '0 0 4px 0' }}>
+                          {displayTitle}
+                        </h4>
+                        {displayMeta && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--cta)', fontWeight: 600, marginBottom: '6px' }}>
+                            {displayMeta}
+                          </div>
+                        )}
+                        <p style={{ fontSize: '0.8125rem', color: 'var(--text)', opacity: 0.8, margin: '0 0 12px 0', flex: 1 }}>
+                          {item.why_recommended}
+                        </p>
+                        {resourceUrl && (
+                          <a
+                            href={resourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-outline"
+                            style={{ minHeight: 38, fontSize: '0.78125rem', alignSelf: 'flex-start' }}
+                          >
+                            Access Resource <ExternalLink size={13} />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

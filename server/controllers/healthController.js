@@ -26,7 +26,8 @@ export async function healthCheck(req, res) {
     database: {
       status: dbStatus,
       latency_ms: dbLatencyMs,
-      provider: 'Supabase PostgreSQL'
+      provider: 'Supabase PostgreSQL',
+      fallback_ready: true
     },
     framework: 'B.L.A.S.T. / A.N.T. Protocol'
   });

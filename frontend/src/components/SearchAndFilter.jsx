@@ -1,21 +1,20 @@
 import React, { useState } from 'react';
-import { 
-  Search, 
-  X, 
-  SlidersHorizontal, 
-  Sparkles, 
-  RotateCcw, 
-  Building2, 
-  Award, 
-  Clock, 
-  GraduationCap, 
-  MapPin, 
+import {
+  Search,
+  X,
+  SlidersHorizontal,
+  Sparkles,
+  RotateCcw,
+  Building2,
+  Award,
+  Clock,
+  GraduationCap,
+  MapPin,
   Calendar,
   Languages,
   CheckCircle2,
-  Filter,
   LayoutGrid,
-  List
+  List,
 } from 'lucide-react';
 
 const SECTOR_CHIPS = [
@@ -76,7 +75,7 @@ export default function SearchAndFilter({
       return;
     }
     // Clean emojis and tags
-    const cleaned = tag.replace(/[💎🏦💼🛡️⚔️🚆🔬🔄]/g, '').trim();
+    const cleaned = tag.replace(/[\u{1F48E}\u{1F3E6}\u{1F4BC}\u{1F6E1}\u{2694}\u{1F686}\u{1F52C}\u{1F504}]|\uFE0F/gu, '').trim();
     if (filters.q && filters.q.toLowerCase() === cleaned.toLowerCase()) {
       setFilters(prev => ({ ...prev, q: '' }));
     } else {
@@ -355,7 +354,7 @@ export default function SearchAndFilter({
           <span style={{ color: 'var(--text)', opacity: 0.65, fontWeight: 600, flexShrink: 0 }}>Office/Cadre:</span>
           <div className="chips-scroll-track" style={{ flex: 1 }}>
             {QUICK_SEARCH_TAGS.map(tag => {
-              const cleaned = tag.replace(/[💎🏦💼🛡️⚔️🚆🔬🔄]/g, '').trim();
+              const cleaned = tag.replace(/[\u{1F48E}\u{1F3E6}\u{1F4BC}\u{1F6E1}\u{2694}\u{1F686}\u{1F52C}\u{1F504}]|\uFE0F/gu, '').trim();
               const isSelected = filters.q && filters.q.toLowerCase() === cleaned.toLowerCase();
               return (
                 <button
@@ -483,7 +482,9 @@ export default function SearchAndFilter({
                 onChange={(e) => handleFilterChange('state', e.target.value)}
                 className="form-select"
               >
-                <option value="All">Pan-India / All Locations</option>
+                <option value="All">All Locations</option>
+                <option value="All India">All India</option>
+                <option value="Pan-India">Pan-India</option>
                 <option value="Delhi">Delhi-NCR</option>
                 <option value="Uttar Pradesh">Uttar Pradesh</option>
                 <option value="Maharashtra">Maharashtra</option>

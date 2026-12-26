@@ -1,22 +1,34 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  Bell, 
-  Check, 
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  Bell,
+  Check,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  AlertCircle,
 } from 'lucide-react';
 
-export default function NotificationDrawer({ 
-  isOpen, 
-  onClose, 
-  notifications, 
-  onMarkRead, 
-  onSync, 
+export default function NotificationDrawer({
+  isOpen,
+  onClose,
+  notifications = [],
+  error = null,
+  onRetry = () => {},
+  onMarkRead,
+  onSync,
   isSyncing,
-  onSelectOpportunity 
+  onSelectOpportunity,
 }) {
   const [filterType, setFilterType] = useState('All');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -143,7 +155,15 @@ export default function NotificationDrawer({
 
         {/* Notifications List */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          {filtered.length === 0 ? (
+          {error ? (
+            <div style={{ textAlign: 'center', padding: '32px 16px' }}>
+              <AlertCircle size={32} color="var(--color-error)" style={{ margin: '0 auto 8px' }} />
+              <p style={{ color: 'var(--color-error)', fontSize: '0.84375rem', marginBottom: '12px' }}>{error}</p>
+              <button onClick={onRetry} className="btn btn-cta" style={{ minHeight: 36, fontSize: '0.8125rem' }}>
+                <RefreshCw size={13} /> Retry
+              </button>
+            </div>
+          ) : filtered.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text)', opacity: 0.7, fontSize: '0.875rem' }}>
               No notifications in this category.
             </div>
